@@ -2,7 +2,9 @@
 
 Spring 은 XML 을 두 단계로 처리한다. 먼저 XML 을 읽어 `BeanDefinition`(빈을 만드는 설계도)을 이름별로 등록한다. 그 뒤 `getBean` 이나 `refresh` 마지막 단계에서 설계도대로 객체를 만든다. 기준 태그는 spring-framework `v7.0.10` 이다.
 
-같은 흐름을 한 걸음씩 눌러 보는 페이지가 있다: [XML 한 줄이 Kotlin 객체가 되기까지](../visual/xml-to-bean.html).
+**구현 전에는 「기본 사용법」, 「XML 이 제공하는 기능」만 읽는다.** 나머지 섹션은 Spring 의 안쪽 구조다. 구현한 뒤, 또는 30분 넘게 막혔을 때 연다. 기준은 `AGENTS.md` 의 「무엇을 언제 보나」다.
+
+같은 흐름을 한 걸음씩 눌러 보는 페이지가 있다(구현 후에 연다): [XML 한 줄이 Kotlin 객체가 되기까지](../visual/xml-to-bean.html).
 
 ## 기본 사용법
 
@@ -35,7 +37,7 @@ PetStoreService service = context.getBean("petStore", PetStoreService.class);
 
 출처: `framework-docs/modules/ROOT/pages/core/beans/basics.adoc:66-283 @v7.0.10`
 
-## 같은 일을 하는 세 가지 방법
+## 같은 일을 하는 세 가지 방법 (구현 후)
 
 **컨텍스트 없이 `BeanFactory` 와 리더만으로도 같은 일을 한다.** 직접 구현할 때는 가장 아래 방법이 출발점으로 좋다.
 
@@ -71,7 +73,7 @@ PetStoreService service = context.getBean("petStore", PetStoreService.class);
 
 출처: `spring-beans/src/main/resources/org/springframework/beans/factory/xml/spring-beans.xsd:61-994 @v7.0.10`
 
-## 1단계: XML → BeanDefinition 등록
+## 1단계: XML → BeanDefinition 등록 (구현 후)
 
 **XML 을 DOM 으로 읽고, 요소마다 `BeanDefinition` 을 만들어 이름으로 등록한다.** 이 단계에서는 객체를 하나도 만들지 않는다.
 
@@ -122,7 +124,7 @@ DefaultListableBeanFactory#registerBeanDefinition — 빈 정의를 이름으로
 
 핵심은 `ref` 처리다. 파싱 시점에는 `ref="accountDao"` 를 객체로 바꾸지 않는다. 이름만 담은 `RuntimeBeanReference` 로 둔다. 그래서 파일 순서나 정의 순서와 상관없이 참조할 수 있다.
 
-## 2단계: BeanDefinition → 객체
+## 2단계: BeanDefinition → 객체 (구현 후)
 
 **`refresh` 마지막에 싱글톤을 모두 만든다. 만드는 길은 `getBean` 과 같다.**
 
@@ -151,7 +153,38 @@ AbstractAutowireCapableBeanFactory#invokeInitMethods — afterPropertiesSet 과 
   spring-beans/src/main/java/org/springframework/beans/factory/support/AbstractAutowireCapableBeanFactory.java:1854 @v7.0.10
 ```
 
-## 직접 만들 때 볼 경계
+## 등록과 꺼내기의 뼈대 (구현 후)
+
+**정의는 정의 맵에, 만든 싱글톤은 별도 캐시 맵에 둔다.** 이름 하나로 두 맵을 본다. XML 이 없어도 이 뼈대만으로 등록과 꺼내기가 된다.
+
+```
+BeanDefinitionRegistry — 정의를 등록하고 꺼내는 통로. 리더는 이것만 안다
+  spring-beans/src/main/java/org/springframework/beans/factory/support/BeanDefinitionRegistry.java:47 @v7.0.10
+BeanDefinitionRegistry#registerBeanDefinition — 이름과 정의를 받는다
+  spring-beans/src/main/java/org/springframework/beans/factory/support/BeanDefinitionRegistry.java:61 @v7.0.10
+AbstractBeanDefinition#beanClass — Class 와 클래스 이름 문자열 중 하나를 담는다 (Object 타입)
+  spring-beans/src/main/java/org/springframework/beans/factory/support/AbstractBeanDefinition.java:169 @v7.0.10
+DefaultListableBeanFactory#beanDefinitionMap — 이름 → 정의
+  spring-beans/src/main/java/org/springframework/beans/factory/support/DefaultListableBeanFactory.java:191 @v7.0.10
+DefaultListableBeanFactory#getBeanDefinition — 이름이 없으면 NoSuchBeanDefinitionException 을 던진다
+  spring-beans/src/main/java/org/springframework/beans/factory/support/DefaultListableBeanFactory.java:965 @v7.0.10
+DefaultSingletonBeanRegistry#singletonObjects — 이름 → 다 만든 싱글톤
+  spring-beans/src/main/java/org/springframework/beans/factory/support/DefaultSingletonBeanRegistry.java:86 @v7.0.10
+AbstractBeanFactory#doGetBean — 먼저 캐시를 본다
+  spring-beans/src/main/java/org/springframework/beans/factory/support/AbstractBeanFactory.java:244 @v7.0.10
+AbstractBeanFactory#doGetBean — 캐시에 없고 싱글톤이면 만들어서 캐시에 넣는다
+  spring-beans/src/main/java/org/springframework/beans/factory/support/AbstractBeanFactory.java:330 @v7.0.10
+SimpleInstantiationStrategy#instantiate — 인자 없는 생성자를 찾아 객체를 만든다
+  spring-beans/src/main/java/org/springframework/beans/factory/support/SimpleInstantiationStrategy.java:86 @v7.0.10
+```
+
+- `beanClass` 가 `Object` 인 이유: 리더에 클래스 로더가 없으면 클래스 이름 문자열만 담는다. 리더의 클래스 로더는 기본값이 `null` 이다. 클래스는 만들 때 `resolveBeanClass` 가 로드한다.
+  - `BeanDefinitionReaderUtils#createBeanDefinition` — `spring-beans/src/main/java/org/springframework/beans/factory/support/BeanDefinitionReaderUtils.java:62 @v7.0.10`
+  - `AbstractBeanDefinitionReader#beanClassLoader` — `spring-beans/src/main/java/org/springframework/beans/factory/support/AbstractBeanDefinitionReader.java:58 @v7.0.10`
+  - `AbstractBeanFactory#resolveBeanClass` — `spring-beans/src/main/java/org/springframework/beans/factory/support/AbstractBeanFactory.java:1557 @v7.0.10`
+- 정의 맵과 싱글톤 캐시가 다른 클래스에 있다. 싱글톤 캐시는 상속 위쪽(`DefaultSingletonBeanRegistry`)이 가진다.
+
+## 직접 만들 때 볼 경계 (구현 후)
 
 **최소 구현은 "파싱해서 정의 등록"과 "정의로 객체 생성"을 나누는 데서 시작한다.** Spring 은 이 둘을 `BeanDefinitionRegistry` 인터페이스 하나로 잇는다. 리더는 레지스트리만 알고, 팩토리가 레지스트리를 구현한다.
 
