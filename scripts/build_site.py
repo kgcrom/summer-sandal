@@ -11,6 +11,8 @@
 - 제목 아래 첫 문단은 머리 요약이 된다.
 - `## 섹션` 마다 번호가 붙는다. 섹션이 6개 이상이면 왼쪽에 목차가 생긴다.
 - 상대 경로 `.md` 링크는 `.html` 로 바뀐다. 대상이 wiki/ 안에 없으면 실패한다.
+- wiki/ 의 `.html` 은 조작 페이지다. `scripts/site/` 의 CSS·JS 링크를 인라인으로 바꿔 옮긴다.
+  `base.css` 링크는 반드시 있어야 한다. 이름이 `_` 로 시작하는 파일(템플릿)은 옮기지 않는다.
 """
 from __future__ import annotations
 
@@ -43,6 +45,22 @@ CSS = (Path(__file__).parent / "site" / "base.css").read_text(encoding="utf-8") 
 
 LINK = re.compile(r'href="([^":#]+)\.md(#[^"]*)?"')
 TAG = re.compile(r"<[^>]+>")
+BASE_CSS_LINK = re.compile(r'<link rel="stylesheet" href="[^"]*scripts/site/base\.css">')
+ASSET_CSS_LINK = re.compile(r'<link rel="stylesheet" href="[^"]*scripts/site/([\w-]+\.css)">')
+LEFT_ASSET = re.compile(r'(?:href|src)="[^"]*scripts/site/')
+ASSET_JS_LINK = re.compile(r'<script src="[^"]*scripts/site/([\w-]+\.js)"></script>')
+
+
+def inline_assets(text: str, src: Path, errors: list[str]) -> str:
+    """조작 페이지가 링크한 scripts/site/ 의 CSS·JS 를 페이지 안에 넣는다."""
+    def load(name: str) -> str:
+        f = ROOT / "scripts" / "site" / name
+        if not f.is_file():
+            errors.append(f"{src.relative_to(ROOT)}: scripts/site/{name} 가 없다")
+            return ""
+        return f.read_text(encoding="utf-8")
+    text = ASSET_CSS_LINK.sub(lambda m: f"<style>{load(m.group(1))}</style>", text)
+    return ASSET_JS_LINK.sub(lambda m: f"<script>{load(m.group(1))}</script>", text)
 
 
 def render(md: str) -> str:
@@ -164,10 +182,22 @@ def main() -> int:
         shutil.rmtree(SITE)
     count = 0
     for src in sorted(WIKI.rglob("*")):
-        if src.is_dir() or src.name.startswith("."):
+        if src.is_dir() or src.name.startswith((".", "_")):
             continue
         dst = SITE / src.relative_to(WIKI)
         dst.parent.mkdir(parents=True, exist_ok=True)
+        if src.suffix == ".html":
+            # 조작 페이지: 공통 CSS 링크를 인라인 CSS 로 바꾼다. 나머지는 그대로 둔다.
+            text = src.read_text(encoding="utf-8")
+            if not BASE_CSS_LINK.search(text):
+                errors.append(f"{src.relative_to(ROOT)}: scripts/site/base.css 링크가 없다")
+            text = BASE_CSS_LINK.sub(lambda _: f"<style>{CSS}</style>", text)
+            text = inline_assets(text, src, errors)
+            if LEFT_ASSET.search(text):
+                errors.append(f"{src.relative_to(ROOT)}: 인라인하지 못한 scripts/site/ 참조가 남았다. <link rel=\"stylesheet\" href=...> 와 <script src=...></script> 모양만 쓴다")
+            dst.write_text(text, encoding="utf-8")
+            count += 1
+            continue
         if src.suffix != ".md":
             shutil.copy2(src, dst)
             continue

@@ -30,7 +30,9 @@ wiki/steps/              단계 노트의 요약 페이지
 wiki/concepts/           개념 1개 = 1페이지
 wiki/spring/             Spring 코드 지도 (경로:줄 @태그)
 wiki/summer/             내 구현이 Spring 과 같은 점 · 다른 점
+wiki/visual/             눌러 보며 익히는 조작 페이지 (.html, _template.html 은 템플릿)
 scripts/build_site.py    wiki/ → site/ HTML 변환
+scripts/site/            공통 CSS, 스크롤 엔진 (scrolly.js · scrolly.css)
 ```
 
 ## 세 가지 작업
@@ -50,7 +52,7 @@ scripts/build_site.py    wiki/ → site/ HTML 변환
 1. 노트와 그 단계의 커밋 diff 를 읽는다.
 2. 요약 3~5줄을 대화에 먼저 보인다. 강조할 곳을 묻는다.
 3. `wiki/steps/NN-이름.md` 요약 페이지를 쓴다.
-4. 관련 `wiki/concepts/`, `wiki/summer/` 페이지를 갱신한다. 새 내용이 옛 서술과 어긋나면 페이지에 그 사실을 적는다.
+4. 관련 `wiki/concepts/`, `wiki/summer/` 페이지를 갱신한다. 새 내용이 옛 서술과 어긋나면 페이지에 그 사실을 적는다. 그 주제의 `wiki/visual/` 페이지가 있으면 summer 기준으로 갱신한다.
 5. `index.md` 를 갱신한다. `log.md` 에 한 줄을 덧붙인다.
 6. `uv run scripts/build_site.py` 로 확인한다.
 
@@ -62,6 +64,7 @@ scripts/build_site.py    wiki/ → site/ HTML 변환
 - 어디서도 링크하지 않는 페이지
 - 언급은 있는데 페이지가 없는 개념
 - `wiki/summer/` 서술과 실제 코드가 다른 곳
+- `wiki/visual/` 페이지의 summer 동작과 실제 코드가 다른 곳
 - `wiki/spring/` 인용의 태그가 사본의 현재 태그와 다른 곳
 
 ## Spring 소스 읽기
@@ -110,11 +113,51 @@ SpringApplication#run — 앱을 시작하고 컨텍스트를 돌려준다
 - `log.md` 항목은 `## [2026-11-16] ingest | 제목` 형식이다. 종류는 `setup`·`ingest`·`query`·`lint` 다. `grep "^## \[" wiki/log.md | tail -5` 로 최근 기록을 본다.
 - 변환기는 제목이 없거나 링크 대상이 없으면 실패한다.
 
+## 조작 페이지
+
+`wiki/visual/*.html` 은 눌러 보며 익히는 페이지다. AI 가 쓴다. 예시는 `wiki/visual/xml-to-bean.html` 이다.
+
+기준은 그 주제의 구현이 있는지로 정한다.
+
+| 상태 | 무엇을 그리나 |
+|---|---|
+| `summer-*` 구현이 없다 | Spring 만 그린다. 범위는 첫 구현에 필요한 만큼으로 자른다 |
+| `summer-*` 구현이 있다 | summer 구조로 그린다. Spring 과 다른 곳은 같은 화면에 나란히 놓는다 |
+
+- 구현이 없는 summer 동작을 지어내 그리지 않는다. 그것은 구현을 대신 쓰는 일이다.
+- 걸음마다 근거를 붙인다. Spring 은 `경로:줄 @태그`, summer 는 `경로:줄` 이다.
+- 페이지 머리의 `scripts/site/base.css` 링크를 지우지 않는다. 변환기가 그 줄을 공통 CSS 로 바꾼다. 링크가 없으면 변환기가 실패한다.
+- JS 는 단계 목록을 만드는 부분과 단계 하나를 그리는 부분으로 나눈다. 외부 라이브러리는 쓰지 않는다.
+- 조작 페이지로 가는 링크는 `.html` 로 쓴다. `index.md` 의 「조작 페이지」에 올린다.
+
+### 호출 흐름은 스크롤 엔진으로 쓴다
+
+**코드가 시간 순서로 실행되는 흐름은 `wiki/visual/_template.html` 을 복사해 시작한다.** 글을 내리면 오른쪽 고정 칸이 그 걸음의 상태로 바뀐다. 엔진은 `scripts/site/scrolly.js`, `scripts/site/scrolly.css` 다.
+
+| 페이지가 쓰는 것 | 엔진이 그리는 것 |
+|---|---|
+| `PANES`: 오른쪽 칸 목록 (`code` · `cards` · `stack` · `html`) | 위 고정 막대의 실험 상자와 장 지도 |
+| `OPTIONS`: 실험 체크 상자 | 장 머리 (번호 · 제목 · 목표 · 걸음 목록) |
+| `build(opt)`: `{ base, chapters }` 를 돌려주는 모델 | 걸음 문단, 고정 칸, 장 끝 상태 |
+
+- 걸음은 장으로 묶는다. 실패로 끝나지 않는 흐름에서 장은 3~6개, 장마다 걸음은 2~8개다.
+- 장마다 `id` 를 붙인다. 실험을 바꿔도 같은 일을 하는 장이면 같은 `id` 다. 실험을 바꾸면 엔진이 같은 `id` 의 장으로 간다.
+- 페이지를 쓰거나 엔진을 고친 뒤 `uv run scripts/check_visual.py` 를 돌린다. 실험 조합을 모두 만들어 규칙 위반과 JS 오류를 찾는다.
+- 장 경계는 모델(`build`)이 정한다. 경계는 「하는 일」이 바뀌는 곳에 둔다. 빈 하나를 만드는 도중에 끊지 않는다. 호출이 한 단계 깊어지는 곳(`ref` 때문에 다른 빈을 먼저 만든다)은 장을 나눠도 된다.
+- 장의 `goal` 은 「이 장에서 하는 일」 한 문장이다. `done` 은 「장이 끝난 뒤 상태」를 숫자로 쓴 한 문장이다.
+- 걸음의 `title` 은 동작 문장이다. `body` 는 3문장 이하다. `src` 는 빠뜨리지 않는다.
+- 오른쪽 칸은 4줄 이하다. `half` 칸 둘이 한 줄이다. 줄이 많으면 독자가 어디가 바뀌었는지 찾지 못한다.
+- `scripts/site/` 의 CSS·JS 는 `<link rel="stylesheet" href=...>`, `<script src=...></script>` 모양으로만 링크한다. 다른 모양은 인라인되지 않아 변환기가 실패한다.
+- 엔진을 고치면 이 레포의 모든 조작 페이지가 바뀐다. 고친 뒤 모든 `wiki/visual/*.html` 을 브라우저로 연다.
+- 구조(무엇이 무엇을 가지나)는 이 엔진으로 그리지 않는다. 정적 그림과 글로 쓴다.
+- 이름이 `_` 로 시작하는 파일은 변환기가 `site/` 로 옮기지 않는다.
+
 ## 명령
 
 ```bash
 ./gradlew build                  # 두 모듈 빌드 · 테스트
 uv run scripts/build_site.py     # wiki/ → site/
+uv run scripts/check_visual.py   # 조작 페이지를 헤드리스 크롬으로 점검 (로컬, 크롬 필요)
 ```
 
 `main` 에 push 하면 `.github/workflows/pages.yml` 이 `site/` 를 만들어 GitHub Pages 로 배포한다.
