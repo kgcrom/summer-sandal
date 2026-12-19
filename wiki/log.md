@@ -18,3 +18,7 @@
 ## [2026-12-15] setup | 조작 페이지를 스크롤 엔진으로 바꿈
 
 `wiki/visual/xml-to-bean.html` 의 버튼식 조작 영역을 스크롤 엔진(`scripts/site/scrolly.js`)으로 바꿨다. 걸음은 하는 일에 따라 장으로 묶는다. 새 페이지는 `wiki/visual/_template.html` 에서 시작하고 `scripts/check_visual.py` 로 점검한다.
+
+## [2026-12-19] setup | 학습 고리와 단계 목록
+
+`AGENTS.md` 에 「학습 고리」와 「시작」 작업을 더했다. 넣기는 사람이 쓴 「내 말로 3줄」에서 시작한다. `wiki/roadmap.md` 에 갈래 1 을 8단계로 나눴다.
