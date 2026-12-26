@@ -13,6 +13,8 @@
 - 상대 경로 `.md` 링크는 `.html` 로 바뀐다. 대상이 wiki/ 안에 없으면 실패한다.
 - wiki/ 의 `.html` 은 조작 페이지다. `scripts/site/` 의 CSS·JS 링크를 인라인으로 바꿔 옮긴다.
   `base.css` 링크는 반드시 있어야 한다. 이름이 `_` 로 시작하는 파일(템플릿)은 옮기지 않는다.
+- 만든 뒤 누적이 끊긴 곳을 찾는다. 깨진 링크, index 에서 닿지 않는 페이지,
+  사람의 노트나 배운 것 페이지 없이 「끝」이 된 단계가 있으면 실패한다.
 """
 from __future__ import annotations
 
@@ -47,6 +49,9 @@ LINK = re.compile(r'href="([^":#]+)\.md(#[^"]*)?"')
 TAG = re.compile(r"<[^>]+>")
 BASE_CSS_LINK = re.compile(r'<link rel="stylesheet" href="[^"]*scripts/site/base\.css">')
 ASSET_CSS_LINK = re.compile(r'<link rel="stylesheet" href="[^"]*scripts/site/([\w-]+\.css)">')
+HREF = re.compile(r'href="([^":#?]+)(?:[#?][^"]*)?"')
+STEP_ROW = re.compile(r"^\| (\d{2}) \|.*\| (대기|진행|끝) \|$", re.M)
+OWN_WORDS = "내 말로 3줄"
 LEFT_ASSET = re.compile(r'(?:href|src)="[^"]*scripts/site/')
 ASSET_JS_LINK = re.compile(r'<script src="[^"]*scripts/site/([\w-]+\.js)"></script>')
 
@@ -173,6 +178,41 @@ def build_page(src: Path, errors: list[str]) -> str | None:
     return fix_links(page, src, errors)
 
 
+def check_links(errors: list[str]) -> None:
+    """index 에서 링크를 따라가며 깨진 링크와 닿지 않는 페이지를 찾는다."""
+    start = SITE / "index.html"
+    seen, todo = {start}, [start]
+    while todo:
+        page = todo.pop()
+        for href in HREF.findall(page.read_text(encoding="utf-8")):
+            target = (page.parent / href).resolve()
+            if not target.is_file():
+                errors.append(f"{page.relative_to(SITE)}: 깨진 링크 → {href}")
+            elif target.suffix == ".html" and target not in seen:
+                seen.add(target)
+                todo.append(target)
+    for page in sorted(set(SITE.rglob("*.html")) - seen):
+        errors.append(f"{page.relative_to(SITE)}: index 에서 닿지 않는다")
+
+
+def own_words(note: Path) -> str:
+    _, _, sections = split_page(note.read_text(encoding="utf-8"))
+    return "\n".join(dict(sections).get(OWN_WORDS, [])).strip()
+
+
+def check_steps(errors: list[str]) -> None:
+    """「끝」 단계마다 사람이 쓴 노트와 배운 것 페이지가 있는지 본다."""
+    notes = ROOT / "raw" / "steps"
+    guide = own_words(notes / "_template.md")
+    for no, state in STEP_ROW.findall((WIKI / "roadmap.md").read_text(encoding="utf-8")):
+        if state != "끝":
+            continue
+        if not any(own_words(n).replace(guide, "").strip() for n in notes.glob(f"{no}-*.md")):
+            errors.append(f"roadmap {no}: 끝인데 raw/steps/ 노트의 「{OWN_WORDS}」이 비었다")
+        if not any((WIKI / "steps").glob(f"{no}-*.html")):
+            errors.append(f"roadmap {no}: 끝인데 wiki/steps/ 페이지가 없다")
+
+
 def main() -> int:
     if not WIKI.is_dir():
         print("wiki/ 폴더가 없다", file=sys.stderr)
@@ -205,6 +245,8 @@ def main() -> int:
         if page:
             dst.with_suffix(".html").write_text(page, encoding="utf-8")
             count += 1
+    check_links(errors)
+    check_steps(errors)
     if errors:
         print("\n".join(errors), file=sys.stderr)
         return 1
