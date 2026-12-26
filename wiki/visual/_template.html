@@ -77,12 +77,12 @@
   };
 
   // 오른쪽 고정 칸. kind: code(줄 강조) · cards(카드 목록) · stack(호출 스택) · html(직접 그림).
-  // half: true 인 칸 두 개는 한 줄에 나란히 선다. 줄은 4개 이하로 둔다.
+  // pin: true 인 칸은 고정 칸을 굴려도 맨 위에 남는다. half: true 인 칸 두 개는 한 줄에 나란히 선다. 줄은 4개 이하로 둔다.
   const PANES = [
+    { id: 'stack', title: '호출 스택', kind: 'stack', pin: true },
     { id: 'code',  title: 'Main.kt', kind: 'code' },
     { id: 'cache', title: 'singletonObjects', kind: 'cards', half: true, empty: '비어 있다' },
     { id: 'make',  title: '만드는 중', kind: 'cards', half: true, empty: '없다' },
-    { id: 'stack', title: '호출 스택', kind: 'stack' },
   ];
 
   // 실험. 켜면 build() 가 다른 걸음 목록을 만든다.
@@ -134,7 +134,8 @@
     return { base: { code }, chapters };
   }
 
-  Scrolly.mount(document.getElementById('flow'), { panes: PANES, options: OPTIONS, build, srcTag: '@v7.0.10' });
+  Scrolly.mount(document.getElementById('flow'), { panes: PANES, options: OPTIONS, build, srcTag: '@v7.0.10',
+    srcBase: 'https://github.com/spring-projects/spring-framework/blob/v7.0.10/' });
 })();
 </script>
 </body></html>

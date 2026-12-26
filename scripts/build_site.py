@@ -49,6 +49,7 @@ LINK = re.compile(r'href="([^":#]+)\.md(#[^"]*)?"')
 TAG = re.compile(r"<[^>]+>")
 BASE_CSS_LINK = re.compile(r'<link rel="stylesheet" href="[^"]*scripts/site/base\.css">')
 ASSET_CSS_LINK = re.compile(r'<link rel="stylesheet" href="[^"]*scripts/site/([\w-]+\.css)">')
+SCRIPT = re.compile(r"<script\b.*?</script>", re.S)
 HREF = re.compile(r'href="([^":#?]+)(?:[#?][^"]*)?"')
 STEP_ROW = re.compile(r"^\| (\d{2}) \|.*\| (대기|진행|끝) \|$", re.M)
 OWN_WORDS = "내 말로 3줄"
@@ -184,7 +185,8 @@ def check_links(errors: list[str]) -> None:
     seen, todo = {start}, [start]
     while todo:
         page = todo.pop()
-        for href in HREF.findall(page.read_text(encoding="utf-8")):
+        # 스크립트 안의 href 는 문자열 조립이다. 링크로 보지 않는다.
+        for href in HREF.findall(SCRIPT.sub("", page.read_text(encoding="utf-8"))):
             target = (page.parent / href).resolve()
             if not target.is_file():
                 errors.append(f"{page.relative_to(SITE)}: 깨진 링크 → {href}")

@@ -126,7 +126,7 @@ DefaultListableBeanFactory#registerBeanDefinition — 빈 정의를 이름으로
 
 ## 2단계: BeanDefinition → 객체 (구현 후)
 
-**`refresh` 마지막에 싱글톤을 모두 만든다. 만드는 길은 `getBean` 과 같다.**
+**`refresh` 끝 무렵에 싱글톤을 모두 만든다. 만드는 길은 `getBean` 과 같다.**
 
 ```
 AbstractApplicationContext#finishBeanFactoryInitialization — 남은 싱글톤을 미리 만든다

@@ -1,18 +1,21 @@
 // scrolly.js — 코드 분석 조작 페이지의 스크롤 엔진. 외부 라이브러리를 쓰지 않는다.
 //
 // 페이지는 두 가지만 준다.
-//   1. panes : 오른쪽 고정 칸의 목록. 칸마다 id · title · kind(code | cards | stack | html) · half(반폭) · empty
+//   1. panes : 오른쪽 고정 칸의 목록. 칸마다 id · title · kind(code | cards | stack | html) · half(반폭) · pin(굴려도 맨 위에 남음) · empty
 //   2. build(opt) : 실험 옵션을 받아 { base, chapters } 를 돌려준다. 화면은 모른다.
 //        base     : { 칸id: 데이터 }            모든 걸음이 함께 쓰는 데이터 (코드 줄 등)
 //        chapters : [{ title, goal, done, steps: [step] }]
 //        step     : { title, body, src, err, focus, hl: {칸id: [키]}, dim: {칸id: [키]}, data: {칸id: 데이터}, meta: {칸id: 글} }
+//        focus 는 강조할 카드의 key 다. 둘을 견주는 걸음이면 배열로 준다.
+// 엔진은 두 가지를 스스로 견준다. 직전 걸음과 다른 카드 값에는 밑줄을, 실험을 켜면 글이나 호출 스택이 기본과 다른 걸음에는 「기본과 다름」을 붙인다.
+// 선택: srcTag 는 근거 뒤에 붙는 태그, srcBase 는 근거를 여는 주소의 앞부분이다 (경로:줄 → srcBase + 경로 + #L줄).
 // 엔진은 장 지도, 장 머리, 걸음 문단, 고정 칸을 그린다. 문장 안의 `코드` 만 <code> 로 바꾼다.
 (() => {
   const h = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   const md = s => h(s).replace(/`([^`]+)`/g, '<code>$1</code>');
   const two = n => String(n).padStart(2, '0');
 
-  // 칸 종류별 그리기. 데이터 → HTML. 상태는 걸음(s)에서 읽는다.
+  // 칸 종류별 그리기. 데이터 → HTML. 상태는 걸음(s)에서 읽는다. was 는 직전 걸음의 데이터다. 첫 걸음이면 없다.
   const KINDS = {
     code(p, d, s) {
       const hl = s.hl?.[p.id] || [], dim = s.dim?.[p.id] || [];
@@ -21,12 +24,18 @@
         return '<span class="l' + (on ? (s.err ? ' bad' : ' on') : off ? ' dim' : '') + '">' + (l.html ?? h(l.t)) + '</span>';
       }).join('') + '</code></pre>';
     },
-    cards(p, d, s) {
+    cards(p, d, s, was) {
       if (!d?.length) return '<div class="sy-none">' + h(p.empty || '아직 없다') + '</div>';
-      return '<div class="sy-cards">' + d.map(c =>
-        '<div class="sy-card' + (c.key && s.focus === c.key ? (s.err ? ' bad' : ' cur') : '') + (c.ghost ? ' ghost' : '') + '">' +
-        '<div class="ch"><b>' + h(c.title) + '</b>' + (c.tags || []).map(t => '<span class="tag">' + h(t) + '</span>').join('') + '</div>' +
-        (c.rows || []).map(r => '<div class="r"><i>' + h(r[0]) + '</i> ' + h(r[1]) + '</div>').join('') + '</div>').join('') + '</div>';
+      const chg = (on, html) => on ? '<span class="chg">' + html + '</span>' : html;
+      return '<div class="sy-cards">' + d.map(c => {
+        // 새 카드는 이름에만, 있던 카드는 바뀐 태그와 줄에만 표시한다.
+        const old = c.key && was?.find(x => x.key === c.key), fresh = c.key && was && !old;
+        const newTag = t => old && !(old.tags || []).includes(t);
+        const newRow = r => old && !(old.rows || []).some(x => x[0] === r[0] && x[1] === r[1]);
+        return '<div class="sy-card' + (c.key && [].concat(s.focus).includes(c.key) ? (s.err ? ' bad' : ' cur') : '') + (c.ghost ? ' ghost' : '') + '">' +
+        '<div class="ch"><b>' + chg(fresh, h(c.title)) + '</b>' + (c.tags || []).map(t => '<span class="tag">' + chg(newTag(t), h(t)) + '</span>').join('') + '</div>' +
+        (c.rows || []).map(r => '<div class="r"><i>' + h(r[0]) + '</i> ' + chg(newRow(r), h(r[1])) + '</div>').join('') + '</div>';
+      }).join('') + '</div>';
     },
     stack(p, d) {
       if (!d?.length) return '<div class="sy-none">' + h(p.empty || '비어 있다') + '</div>';
@@ -40,6 +49,19 @@
     const opt = Object.fromEntries(opts.map(o => [o.key, false]));
     const tag = cfg.srcTag ? ' ' + cfg.srcTag : '';
     let R, flat, cur = -1, io;
+    // 걸음의 지문: 글과 호출 스택. 객체 번호(@1)는 만드는 순서에 따라 바뀌므로 뺀다.
+    const stacks = cfg.panes.filter(p => p.kind === 'stack').map(p => p.id);
+    const sig = s => [s.title, s.body, ...stacks.map(id => (s.data?.[id] || []).join('>'))].join('|').replace(/@\d+/g, '');
+    const srcHtml = src => {
+      if (!src) return '';
+      const text = h((typeof src === 'string' ? src : src.label + ' — ' + src.path) + tag);
+      const at = /^(\S+):(\d+)$/.exec(src.path || '');
+      return '<span class="src">' + (cfg.srcBase && at
+        ? '<a href="' + h(cfg.srcBase + at[1] + '#L' + at[2]) + '" target="_blank" rel="noopener">' + text + '</a>' : text) + '</span>';
+    };
+
+    const paneHtml = p =>
+      '<div class="sy-pane' + (p.half ? ' half' : '') + (p.kind === 'code' ? ' code' : '') + '" data-p="' + h(p.id) + '"><div class="pt"><span>' + h(p.title) + '</span><span class="m"></span></div><div class="pb"></div></div>';
 
     root.classList.add('sy');
     root.innerHTML =
@@ -49,9 +71,8 @@
         '<nav class="sy-map" aria-label="장 지도"></nav>' +
       '</div>' +
       '<div class="sy-grid"><div class="sy-flow"></div>' +
-      '<aside class="sy-stage" aria-live="polite"><div class="sy-sh"><span class="sy-where"></span><span class="sy-n"></span></div>' +
-      '<div class="sy-panes">' + cfg.panes.map(p =>
-        '<div class="sy-pane' + (p.half ? ' half' : '') + '" data-p="' + h(p.id) + '"><div class="pt"><span>' + h(p.title) + '</span><span class="m"></span></div><div class="pb"></div></div>').join('') +
+      '<aside class="sy-stage"><div class="sy-pin"><div class="sy-sh" aria-live="polite"><span class="sy-where"></span><span class="sy-n"></span></div>' + cfg.panes.filter(p => p.pin).map(paneHtml).join('') + '</div>' +
+      '<div class="sy-panes">' + cfg.panes.filter(p => !p.pin).map(paneHtml).join('') +
       '</div></aside></div>';
     const $ = sel => root.querySelector(sel);
     // 고정 막대 높이는 실험 수와 화면 폭에 따라 바뀐다. 재서 CSS 에 넘긴다.
@@ -62,6 +83,10 @@
       flat = [];
       R.chapters.forEach((c, ci) => c.steps.forEach((s, si) => flat.push({ ...s, ci, si })));
       cur = -1;
+      // 실험을 켰으면 글이나 호출 스택이 기본 흐름과 다른 걸음을 찾는다.
+      const plain = Object.values(opt).some(Boolean) &&
+        new Set(cfg.build(Object.fromEntries(opts.map(o => [o.key, false]))).chapters.flatMap(c => c.steps.map(sig)));
+      const differs = s => plain && !plain.has(sig(s));
 
       // 장 지도: 칸 폭 = 걸음 수. 누르면 그 장의 머리로 간다.
       $('.sy-map').innerHTML = R.chapters.map((c, ci) =>
@@ -77,10 +102,9 @@
         '<ol class="sy-toc">' + c.steps.map((s, si) => '<li data-i="' + (i + si) + '">' + md(s.title) + '</li>').join('') + '</ol></header>' +
         c.steps.map((s, si) => {
           const n = i++;
-          const src = s.src ? (typeof s.src === 'string' ? s.src : s.src.label + ' — ' + s.src.path) + tag : '';
-          return '<div class="sy-step' + (s.err ? ' err' : '') + '" data-i="' + n + '"><div class="lb">' + (ci + 1) + '.' + (si + 1) + '</div>' +
+          return '<div class="sy-step' + (s.err ? ' err' : '') + '" data-i="' + n + '"><div class="lb">' + (ci + 1) + '.' + (si + 1) + (differs(s) ? ' <span class="diff">기본과 다름</span>' : '') + '</div>' +
             '<div class="tt">' + md(s.title) + '</div>' + (s.body ? '<p>' + md(s.body) + '</p>' : '') +
-            (src ? '<span class="src">' + h(src) + '</span>' : '') + '</div>';
+            srcHtml(s.src) + '</div>';
         }).join('') +
         (c.done ? '<div class="sy-done"><span class="lb">이 장의 끝</span>' + md(c.done) + '</div>' : '') +
         '</section>').join('');
@@ -139,7 +163,7 @@
     function paint(i) {
       if (i === cur || !flat[i]) return;
       cur = i;
-      const s = flat[i], ch = R.chapters[s.ci];
+      const s = flat[i], ch = R.chapters[s.ci], was = flat[i - 1];
       root.querySelectorAll('.sy-step').forEach(el => el.classList.toggle('on', +el.dataset.i === i));
       root.querySelectorAll('.sy-toc li').forEach(el => {
         const n = +el.dataset.i; el.classList.toggle('on', n === i); el.classList.toggle('past', n < i);
@@ -157,12 +181,17 @@
       for (const p of cfg.panes) {
         const box = root.querySelector('.sy-pane[data-p="' + p.id + '"]');
         const d = s.data?.[p.id] ?? R.base?.[p.id];
-        box.querySelector('.pb').innerHTML = KINDS[p.kind](p, d, s);
-        box.querySelector('.m').textContent = s.meta?.[p.id] ?? '';
+        box.querySelector('.pb').innerHTML = KINDS[p.kind](p, d, s, was && (was.data?.[p.id] ?? R.base?.[p.id] ?? []));
+        const m = box.querySelector('.m');
+        m.textContent = s.meta?.[p.id] ?? '';
+        m.classList.toggle('chg', !!was && m.textContent !== (was.meta?.[p.id] ?? ''));
         // 긴 코드는 칸 안에서만 굴려 강조 줄을 보인다. 페이지는 움직이지 않는다.
         const pre = box.querySelector('pre'), on = box.querySelector('.l.on, .l.bad');
         if (pre && on) pre.scrollTop = on.offsetTop - pre.clientHeight / 3;
       }
+      // 고정 칸이 화면보다 길면 지금 보는 카드가 보이는 데까지만 굴린다.
+      const stage = $('.sy-stage'), card = $('.sy-card.cur, .sy-card.bad');
+      stage.scrollTop = card ? Math.min(card.offsetTop - $('.sy-pin').offsetHeight - 8, Math.max(0, card.offsetTop + card.offsetHeight + 8 - stage.clientHeight)) : 0;
     }
 
     // 걸음 하나씩: j 다음, k 이전. 입력 칸에서는 쓰지 않는다.
